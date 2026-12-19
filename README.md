@@ -9,14 +9,39 @@
 
 ## Architecture
 
+Both VMs are in the same subnet. The NSG is attached to the subnet, and each VM's NIC belongs to its own ASG.
+
 ```mermaid
-flowchart LR
-  subgraph VNet["demo-vnet — 10.0.0.0/16"]
-    subgraph Subnet["demo-subnet — 10.0.1.0/24 — demo-nsg"]
-      W["web-vm / web-asg"] -->|"TCP 8080"| A["app-vm / app-asg"]
+flowchart TD
+  subgraph VNET["demo-vnet (10.0.0.0/16)"]
+    subgraph SUB["demo-subnet (10.0.1.0/24)"]
+      WEB["web-vm — web-asg"]
+      APP["app-vm — app-asg"]
+      WEB -->|"HTTP: port 8080"| APP
     end
   end
+  NSG["demo-nsg"] -.->|"Protects subnet"| SUB
 ```
+
+## Traffic flow
+
+**Before adding the allow rule:**
+
+```mermaid
+flowchart LR
+  W[web-vm] -->|"TCP 8080"| D["Denied: priority 200"]
+  D -.-> A[app-vm]
+```
+
+**After adding the allow rule:**
+
+```mermaid
+flowchart LR
+  W[web-vm] -->|"TCP 8080"| P["Allowed: priority 100"]
+  P --> A[app-vm]
+```
+
+The rule boxes represent NSG decisions, not separate network devices.
 
 ## Resource names
 
