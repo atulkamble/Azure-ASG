@@ -1,10 +1,10 @@
 # Azure Application Security Group (ASG)
 
-**Definition:** An ASG groups virtual machine network interfaces by application role.
+**Definition:** An ASG logically groups network interface IP configurations by application role.
 
 **Purpose:** Use group names instead of individual IP addresses in NSG rules.
 
-- ASG: Groups machines.
+- ASG: Groups VM network interfaces.
 - NSG: Allows or denies network traffic.
 
 ## Architecture
@@ -58,7 +58,7 @@ The rule boxes represent NSG decisions, not separate network devices.
 
 ## Step 1: Create resource group and network
 
-Open Azure Cloud Shell (**Bash**). Run commands in order in the same shell. Stop if a command fails.
+Use an active Azure subscription with permission to create networking resources and VMs. Open Azure Cloud Shell (**Bash**). Run commands in order in the same shell. Stop if a command fails.
 
 ```bash
 az account show -o table
@@ -90,11 +90,11 @@ az network vnet subnet update -g $RG \
 
 ## Step 3: Create two virtual machines
 
-Create public IPs for outbound connectivity (no public inbound access is needed).
+Create public IPs for outbound connectivity (no public inbound access is needed). The HTTP test uses only private IPs.
 
 ```bash
-az network public-ip create -g $RG -n web-ip --sku Standard
-az network public-ip create -g $RG -n app-ip --sku Standard
+az network public-ip create -g $RG -n web-ip --sku Standard --allocation-method Static
+az network public-ip create -g $RG -n app-ip --sku Standard --allocation-method Static
 ```
 
 Create NICs and assign them to ASGs.
@@ -132,13 +132,14 @@ In Azure Portal, open **app-vm → Run command → RunShellScript** and run:
 ```bash
 mkdir -p /var/tmp/asg-demo
 echo "Hello from app-vm" > /var/tmp/asg-demo/index.html
-sudo systemd-run --unit=asg-demo /usr/bin/python3 -m http.server 8080 --directory /var/tmp/asg-demo
+sudo systemctl stop asg-demo.service 2>/dev/null || true
+sudo systemd-run --unit=asg-demo --collect /usr/bin/python3 -m http.server 8080 --directory /var/tmp/asg-demo
 ```
 
 Verify using Run Command:
 
 ```bash
-curl http://localhost:8080
+curl --retry 5 --retry-connrefused http://127.0.0.1:8080
 ```
 
 Expected: `Hello from app-vm`.
@@ -168,7 +169,7 @@ Open **web-vm → Run command → RunShellScript**. Replace APP_PRIVATE_IP with 
 curl --connect-timeout 5 --max-time 10 http://APP_PRIVATE_IP:8080
 ```
 
-Expected: Connection timeout.
+Expected: Connection timeout (curl error 28). If the connection is refused, verify the HTTP server first. If it succeeds, wait for the deny rule to propagate and retry.
 
 ## Step 6: Allow web-asg to app-asg
 
@@ -191,14 +192,21 @@ Repeat the same curl command on web-vm.
 
 Expected: `Hello from app-vm`. If it times out, wait for rule propagation and check NIC memberships and the subnet NSG.
 
+In Cloud Shell, verify the rules:
+
+```bash
+az network nsg rule list -g $RG --nsg-name demo-nsg -o table
+```
+
 ## Step 7: Cleanup
 
 ```bash
 az resource list -g $RG -o table
 az group delete -n $RG
+az group exists -n $RG
 ```
 
-Confirm deletion only if the group contains lab resources. VMs, disks and public IPs may incur charges.
+Confirm deletion only if the group contains lab resources. The final command should return `false` after deletion completes. VMs, disks and public IPs may incur charges.
 
 ## Points to remember
 
