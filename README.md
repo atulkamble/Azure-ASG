@@ -198,6 +198,49 @@ In Cloud Shell, verify the rules:
 az network nsg rule list -g $RG --nsg-name demo-nsg -o table
 ```
 
+## Check network traffic
+
+Run these commands on **web-vm** using **Run command → RunShellScript**. Replace `APP_PRIVATE_IP` with the actual private IP from Step 5.
+
+```bash
+# Check HTTP connectivity and response
+curl -v --connect-timeout 5 --max-time 10 http://APP_PRIVATE_IP:8080
+
+# Check TCP port connectivity (if netcat is installed)
+nc -vz -w 5 APP_PRIVATE_IP 8080
+
+# Check ICMP connectivity (not an HTTP port test)
+ping -c 4 APP_PRIVATE_IP
+```
+
+On **app-vm**, check whether the application is listening:
+
+```bash
+sudo ss -lntp | grep ':8080'
+curl http://127.0.0.1:8080
+```
+
+Optional: check incoming TCP traffic on **app-vm** (if tcpdump is installed). Run this in a separate Run Command session on app-vm while testing from web-vm.
+
+```bash
+sudo timeout 30 tcpdump -nn -i any tcp port 8080
+```
+
+| Test | Before allow rule | After allow rule |
+| --- | --- | --- |
+| curl | Timeout | Hello from app-vm |
+| nc | Timeout | Connection succeeded |
+| ping | May succeed | May succeed |
+| tcpdump | No test SYN reaches app-vm | TCP handshake and HTTP traffic visible |
+
+Ping does not prove TCP 8080 is allowed. NSG-denied packets are filtered before reaching the destination VM.
+
+In **Cloud Shell**, check the effective NSG rules on app-nic:
+
+```bash
+az network nic list-effective-nsg -g $RG -n app-nic -o jsonc
+```
+
 ## Step 7: Cleanup
 
 ```bash
