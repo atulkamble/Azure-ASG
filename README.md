@@ -11,12 +11,25 @@
 
 ```mermaid
 flowchart LR
-  subgraph VNet["asg-vnet — 10.0.0.0/16"]
-    subgraph Subnet["default — 10.0.1.0/24 — asg-nsg"]
+  subgraph VNet["demo-vnet — 10.0.0.0/16"]
+    subgraph Subnet["demo-subnet — 10.0.1.0/24 — demo-nsg"]
       W["web-vm / web-asg"] -->|"TCP 8080"| A["app-vm / app-asg"]
     end
   end
 ```
+
+## Resource names
+
+| Resource | Name |
+| --- | --- |
+| Resource group | asg-rg |
+| Virtual network | demo-vnet |
+| Subnet | demo-subnet |
+| Network security group | demo-nsg |
+| Application security groups | web-asg, app-asg |
+| Virtual machines | web-vm, app-vm |
+| Network interfaces | web-nic, app-nic |
+| Public IPs | web-ip, app-ip |
 
 ## Step 1: Create resource group and network
 
@@ -24,7 +37,7 @@ Open Azure Cloud Shell (**Bash**). Run commands in order in the same shell. Stop
 
 ```bash
 az account show -o table
-RG=rg-asg-lab
+RG=asg-rg
 az group exists -n $RG
 ```
 
@@ -33,9 +46,9 @@ Continue only if the group does not exist (`false`). Otherwise choose a new name
 ```bash
 az group create -n $RG -l eastus
 
-az network vnet create -g $RG -n asg-vnet \
+az network vnet create -g $RG -n demo-vnet \
   --address-prefixes 10.0.0.0/16 \
-  --subnet-name default --subnet-prefixes 10.0.1.0/24
+  --subnet-name demo-subnet --subnet-prefixes 10.0.1.0/24
 ```
 
 ## Step 2: Create ASGs and NSG
@@ -43,11 +56,11 @@ az network vnet create -g $RG -n asg-vnet \
 ```bash
 az network asg create -g $RG -n web-asg
 az network asg create -g $RG -n app-asg
-az network nsg create -g $RG -n asg-nsg
+az network nsg create -g $RG -n demo-nsg
 
 az network vnet subnet update -g $RG \
-  --vnet-name asg-vnet -n default \
-  --network-security-group asg-nsg
+  --vnet-name demo-vnet -n demo-subnet \
+  --network-security-group demo-nsg
 ```
 
 ## Step 3: Create two virtual machines
@@ -55,21 +68,21 @@ az network vnet subnet update -g $RG \
 Create public IPs for outbound connectivity (no public inbound access is needed).
 
 ```bash
-az network public-ip create -g $RG -n web-pip --sku Standard
-az network public-ip create -g $RG -n app-pip --sku Standard
+az network public-ip create -g $RG -n web-ip --sku Standard
+az network public-ip create -g $RG -n app-ip --sku Standard
 ```
 
 Create NICs and assign them to ASGs.
 
 ```bash
 az network nic create -g $RG -n web-nic \
-  --vnet-name asg-vnet --subnet default \
-  --public-ip-address web-pip \
+  --vnet-name demo-vnet --subnet demo-subnet \
+  --public-ip-address web-ip \
   --application-security-groups web-asg
 
 az network nic create -g $RG -n app-nic \
-  --vnet-name asg-vnet --subnet default \
-  --public-ip-address app-pip \
+  --vnet-name demo-vnet --subnet demo-subnet \
+  --public-ip-address app-ip \
   --application-security-groups app-asg
 ```
 
@@ -110,7 +123,7 @@ Expected: `Hello from app-vm`.
 In Cloud Shell:
 
 ```bash
-az network nsg rule create -g $RG --nsg-name asg-nsg \
+az network nsg rule create -g $RG --nsg-name demo-nsg \
   -n Deny-App --priority 200 --direction Inbound \
   --access Deny --protocol Tcp \
   --source-address-prefixes '*' --source-port-ranges '*' \
@@ -137,7 +150,7 @@ Expected: Connection timeout.
 In Cloud Shell:
 
 ```bash
-az network nsg rule create -g $RG --nsg-name asg-nsg \
+az network nsg rule create -g $RG --nsg-name demo-nsg \
   -n Allow-Web-App --priority 100 --direction Inbound \
   --access Allow --protocol Tcp \
   --source-asgs web-asg --source-port-ranges '*' \
