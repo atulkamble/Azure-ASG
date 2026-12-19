@@ -13,14 +13,14 @@ Both VMs are in the same subnet. The NSG is attached to the subnet, and each VM'
 
 ```mermaid
 flowchart TD
-  subgraph VNET["demo-vnet (10.0.0.0/16)"]
-    subgraph SUB["demo-subnet (10.0.1.0/24)"]
+  subgraph VNET["asg-vnet (10.0.0.0/16)"]
+    subgraph SUB["asg-subnet (10.0.1.0/24)"]
       WEB["web-vm — web-asg"]
       APP["app-vm — app-asg"]
       WEB -->|"HTTP: port 8080"| APP
     end
   end
-  NSG["demo-nsg"] -.->|"Protects subnet"| SUB
+  NSG["asg-nsg"] -.->|"Protects subnet"| SUB
 ```
 
 ## Traffic flow
@@ -48,9 +48,9 @@ The rule boxes represent NSG decisions, not separate network devices.
 | Resource | Name |
 | --- | --- |
 | Resource group | asg-rg |
-| Virtual network | demo-vnet |
-| Subnet | demo-subnet |
-| Network security group | demo-nsg |
+| Virtual network | asg-vnet |
+| Subnet | asg-subnet |
+| Network security group | asg-nsg |
 | Application security groups | web-asg, app-asg |
 | Virtual machines | web-vm, app-vm |
 | Network interfaces | web-nic, app-nic |
@@ -71,9 +71,9 @@ Continue only if the group does not exist (`false`). Otherwise choose a new name
 ```bash
 az group create -n $RG -l eastus
 
-az network vnet create -g $RG -n demo-vnet \
+az network vnet create -g $RG -n asg-vnet \
   --address-prefixes 10.0.0.0/16 \
-  --subnet-name demo-subnet --subnet-prefixes 10.0.1.0/24
+  --subnet-name asg-subnet --subnet-prefixes 10.0.1.0/24
 ```
 
 ## Step 2: Create ASGs and NSG
@@ -81,11 +81,11 @@ az network vnet create -g $RG -n demo-vnet \
 ```bash
 az network asg create -g $RG -n web-asg
 az network asg create -g $RG -n app-asg
-az network nsg create -g $RG -n demo-nsg
+az network nsg create -g $RG -n asg-nsg
 
 az network vnet subnet update -g $RG \
-  --vnet-name demo-vnet -n demo-subnet \
-  --network-security-group demo-nsg
+  --vnet-name asg-vnet -n asg-subnet \
+  --network-security-group asg-nsg
 ```
 
 ## Step 3: Create two virtual machines
@@ -101,12 +101,12 @@ Create NICs and assign them to ASGs.
 
 ```bash
 az network nic create -g $RG -n web-nic \
-  --vnet-name demo-vnet --subnet demo-subnet \
+  --vnet-name asg-vnet --subnet asg-subnet \
   --public-ip-address web-ip \
   --application-security-groups web-asg
 
 az network nic create -g $RG -n app-nic \
-  --vnet-name demo-vnet --subnet demo-subnet \
+  --vnet-name asg-vnet --subnet asg-subnet \
   --public-ip-address app-ip \
   --application-security-groups app-asg
 ```
@@ -130,10 +130,10 @@ If the VM size is unavailable, choose another supported x64 size.
 In Azure Portal, open **app-vm → Run command → RunShellScript** and run:
 
 ```bash
-mkdir -p /var/tmp/asg-demo
-echo "Hello from app-vm" > /var/tmp/asg-demo/index.html
-sudo systemctl stop asg-demo.service 2>/dev/null || true
-sudo systemd-run --unit=asg-demo --collect /usr/bin/python3 -m http.server 8080 --directory /var/tmp/asg-demo
+mkdir -p /var/tmp/app-server
+echo "Hello from app-vm" > /var/tmp/app-server/index.html
+sudo systemctl stop app-server.service 2>/dev/null || true
+sudo systemd-run --unit=app-server --collect /usr/bin/python3 -m http.server 8080 --directory /var/tmp/app-server
 ```
 
 Verify using Run Command:
@@ -157,7 +157,7 @@ az network nic show -g $RG -n app-nic \
 Create the deny rule:
 
 ```bash
-az network nsg rule create -g $RG --nsg-name demo-nsg \
+az network nsg rule create -g $RG --nsg-name asg-nsg \
   -n Deny-App --priority 200 --direction Inbound \
   --access Deny --protocol Tcp \
   --source-address-prefixes '*' --source-port-ranges '*' \
@@ -181,7 +181,7 @@ Expected: curl and nc time out. Ping may succeed because the rule blocks only TC
 In Cloud Shell:
 
 ```bash
-az network nsg rule create -g $RG --nsg-name demo-nsg \
+az network nsg rule create -g $RG --nsg-name asg-nsg \
   -n Allow-Web-App --priority 100 --direction Inbound \
   --access Allow --protocol Tcp \
   --source-asgs web-asg --source-port-ranges '*' \
@@ -218,7 +218,7 @@ If nc is unavailable, install it on web-vm using Run Command: `sudo apt-get upda
 In Cloud Shell:
 
 ```bash
-az network nsg rule list -g $RG --nsg-name demo-nsg -o table
+az network nsg rule list -g $RG --nsg-name asg-nsg -o table
 az network nic list-effective-nsg -g $RG -n app-nic -o jsonc
 ```
 
