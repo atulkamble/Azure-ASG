@@ -125,7 +125,7 @@ az vm create -g $RG -n app-vm --nics app-nic \
 
 If the VM size is unavailable, choose another supported x64 size.
 
-## Step 4: Start application on app-vm
+## Step 4: Start and verify application on app-vm
 
 In Azure Portal, open **app-vm → Run command → RunShellScript** and run:
 
@@ -139,14 +139,22 @@ sudo systemd-run --unit=asg-demo --collect /usr/bin/python3 -m http.server 8080 
 Verify using Run Command:
 
 ```bash
+sudo ss -lntp | grep ':8080'
 curl --retry 5 --retry-connrefused http://127.0.0.1:8080
 ```
 
 Expected: `Hello from app-vm`.
 
-## Step 5: Block traffic to app-asg
+## Step 5: Get private IP and block traffic
 
-In Cloud Shell:
+In Cloud Shell, get the private IP of app-vm:
+
+```bash
+az network nic show -g $RG -n app-nic \
+  --query 'ipConfigurations[0].privateIPAddress' -o tsv
+```
+
+Create the deny rule:
 
 ```bash
 az network nsg rule create -g $RG --nsg-name demo-nsg \
@@ -156,22 +164,19 @@ az network nsg rule create -g $RG --nsg-name demo-nsg \
   --destination-asgs app-asg --destination-port-ranges 8080
 ```
 
-Get the private IP of app-vm:
+## Step 6: Test blocked traffic
+
+Open **web-vm → Run command → RunShellScript**. Replace APP_PRIVATE_IP with the actual private IP in the commands below.
 
 ```bash
-az network nic show -g $RG -n app-nic \
-  --query 'ipConfigurations[0].privateIPAddress' -o tsv
+curl -v --connect-timeout 5 --max-time 10 http://APP_PRIVATE_IP:8080
+nc -vz -w 5 APP_PRIVATE_IP 8080
+ping -c 4 APP_PRIVATE_IP
 ```
 
-Open **web-vm → Run command → RunShellScript**. Replace APP_PRIVATE_IP with the actual IP:
+Expected: curl and nc time out. Ping may succeed because the rule blocks only TCP 8080. If curl succeeds, wait for NSG propagation and retry. If it reports connection refused, verify the server in Step 4.
 
-```bash
-curl --connect-timeout 5 --max-time 10 http://APP_PRIVATE_IP:8080
-```
-
-Expected: Connection timeout (curl error 28). If the connection is refused, verify the HTTP server first. If it succeeds, wait for the deny rule to propagate and retry.
-
-## Step 6: Allow web-asg to app-asg
+## Step 7: Allow web-asg to app-asg
 
 In Cloud Shell:
 
@@ -185,63 +190,51 @@ az network nsg rule create -g $RG --nsg-name demo-nsg \
 
 | Priority | Source | Destination | Port | Action |
 | --- | --- | --- | --- | --- |
-| 100 | web-asg | app-asg | 8080 | Allow |
-| 200 | Any | app-asg | 8080 | Deny |
+| 100 | web-asg | app-asg | TCP 8080 | Allow |
+| 200 | Any | app-asg | TCP 8080 | Deny |
 
-Repeat the same curl command on web-vm.
+## Step 8: Retest allowed traffic
 
-Expected: `Hello from app-vm`. If it times out, wait for rule propagation and check NIC memberships and the subnet NSG.
-
-In Cloud Shell, verify the rules:
+On **web-vm**, repeat the commands from Step 6 using the same private IP:
 
 ```bash
-az network nsg rule list -g $RG --nsg-name demo-nsg -o table
-```
-
-## Check network traffic
-
-Run these commands on **web-vm** using **Run command → RunShellScript**. Replace `APP_PRIVATE_IP` with the actual private IP from Step 5.
-
-```bash
-# Check HTTP connectivity and response
 curl -v --connect-timeout 5 --max-time 10 http://APP_PRIVATE_IP:8080
-
-# Check TCP port connectivity (if netcat is installed)
 nc -vz -w 5 APP_PRIVATE_IP 8080
-
-# Check ICMP connectivity (not an HTTP port test)
 ping -c 4 APP_PRIVATE_IP
 ```
 
-On **app-vm**, check whether the application is listening:
+Expected: curl returns `Hello from app-vm` and nc connects successfully.
 
-```bash
-sudo ss -lntp | grep ':8080'
-curl http://127.0.0.1:8080
-```
-
-Optional: check incoming TCP traffic on **app-vm** (if tcpdump is installed). Run this in a separate Run Command session on app-vm while testing from web-vm.
-
-```bash
-sudo timeout 30 tcpdump -nn -i any tcp port 8080
-```
-
-| Test | Before allow rule | After allow rule |
+| Test | Before allow | After allow |
 | --- | --- | --- |
 | curl | Timeout | Hello from app-vm |
-| nc | Timeout | Connection succeeded |
+| nc | Timeout | Connected |
 | ping | May succeed | May succeed |
-| tcpdump | No test SYN reaches app-vm | TCP handshake and HTTP traffic visible |
 
-Ping does not prove TCP 8080 is allowed. NSG-denied packets are filtered before reaching the destination VM.
+If nc is unavailable, install it on web-vm using Run Command: `sudo apt-get update && sudo apt-get install -y netcat-openbsd`. The curl test alone is sufficient for the basic lab.
 
-In **Cloud Shell**, check the effective NSG rules on app-nic:
+## Step 9: Verify NSG and monitor traffic
+
+In Cloud Shell:
 
 ```bash
+az network nsg rule list -g $RG --nsg-name demo-nsg -o table
 az network nic list-effective-nsg -g $RG -n app-nic -o jsonc
 ```
 
-## Step 7: Cleanup
+Optional packet capture: on **app-vm**, run the following using Run Command, then run curl from **web-vm** while capture is active.
+
+```bash
+sudo timeout 60 tcpdump -nn -i any tcp port 8080
+```
+
+If tcpdump is unavailable, install it on app-vm first: `sudo apt-get update && sudo apt-get install -y tcpdump`.
+
+Allowed traffic shows TCP packets. To compare blocked traffic, capture during Step 6 as well; denied test packets do not reach app-vm.
+
+If the allowed test fails, check the application listening port, both NIC ASG memberships, subnet NSG association and rule propagation.
+
+## Step 10: Cleanup
 
 ```bash
 az resource list -g $RG -o table
